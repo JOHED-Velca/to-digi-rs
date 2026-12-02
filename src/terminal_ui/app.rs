@@ -24,6 +24,7 @@ pub struct TerminalApp {
     pub import_progress: Option<ImportProgressSnapshot>,
     pub details_context: DetailsContext,
     pub details_scroll: u16,
+    pub(super) barcode_draft: Option<String>,
     pub input_mode: Option<InputMode>,
     pub input_buffer: String,
     pub input_error: Option<String>,
@@ -57,6 +58,7 @@ impl TerminalApp {
             import_progress: None,
             details_context: DetailsContext::None,
             details_scroll: 0,
+            barcode_draft: None,
             input_mode: None,
             input_buffer: String::new(),
             input_error: None,
@@ -79,6 +81,9 @@ impl TerminalApp {
     }
 
     pub fn visible_items(&self) -> Vec<&'static str> {
+        if self.input_mode == Some(InputMode::BarcodeExample) {
+            return vec!["Preview", "Cancel"];
+        }
         if self.input_mode.is_some() {
             return vec!["Save", "Cancel"];
         }
@@ -93,6 +98,7 @@ impl TerminalApp {
                 "DIGIweb Configuration",
                 "Readiness / Verification",
                 "Version / About",
+                "Configure Barcodes",
                 "Exit",
             ],
             Screen::DeploymentCheck => {
@@ -115,6 +121,14 @@ impl TerminalApp {
                 ]
             }
             Screen::Profile => vec!["Generic", "Bigway", "Starsky", "Continue", "Back"],
+            Screen::BarcodeSetup if self.barcode_draft.is_some() => vec!["Cancel", "Save Rule"],
+            Screen::BarcodeSetup if self.history.last() == Some(&Screen::Profile) => vec![
+                "Continue to Analysis",
+                "Enter Working Example",
+                "Use Profile Defaults",
+                "Back",
+            ],
+            Screen::BarcodeSetup => vec!["Enter Working Example", "Use Profile Defaults", "Back"],
             Screen::Analysis => vec!["Continue", "View Issues", "Back"],
             Screen::Diagnostics => vec!["Continue", "View Details", "Back"],
             Screen::References => vec!["No", "Yes, record confirmation", "Back"],

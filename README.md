@@ -4,6 +4,10 @@
 
 It is not a GUI, service, scheduler, folder watcher, staging database, or permanent sync loop.
 
+## What's new in v0.10.0-alpha.10
+
+- Configure an installation-wide PLU barcode rule from a working example in the terminal UI. Dry runs show the outgoing barcode and change count. See [Configure an installation's PLU barcode rule](#configure-an-installations-plu-barcode-rule).
+
 ## What's new in v0.10.0-alpha.9
 
 - `./to-digi.sh update` follows the latest published importer image, including prereleases.
@@ -86,7 +90,7 @@ unset GHCR_TOKEN
 Use the release tag supplied for the customer. To test the current guided-UI prerelease:
 
 ```bash
-export IMAGE="ghcr.io/johed-velca/to-digi-rs:0.10.0-alpha.9"
+export IMAGE="ghcr.io/johed-velca/to-digi-rs:0.10.0-alpha.10"
 docker pull "$IMAGE"
 ```
 
@@ -236,6 +240,14 @@ Do not put real secrets directly in shell history.
 3. If no active stores exist, or the store list cannot be read safely, the import stops before submitting a PLU.
 
 The chosen store is applied to the dry-run payload, every PLU in the live operation, and the recovery manifest. Re-run readiness if DIGIweb store configuration changes before importing.
+
+### Configure an installation's PLU barcode rule
+
+Open **Configure Barcodes** from the terminal menu, or continue from **Customer Profile** in Guided Import. Choose **Enter Working Example**, then type the PLU number and its known working barcode separated by a space, for example `37 0200037`. The TUI proposes `02#####`, meaning the flag `02` followed by the PLU number padded to five digits. Use **Save Rule** to apply it to CLI and TUI imports for every store using this installation's `config.toml`.
+
+This setup supports the importer's existing seven- and eight-digit PLU barcode formats. It changes PLU-derived barcodes of the matching width and keeps the existing mapping for unrelated item barcodes. The saved rule takes precedence over Starsky's built-in repair for the matching width. Choose **Use Profile Defaults** and confirm to clear it. The setup leaves barcode format and reference settings in place.
+
+After saving, dry-run known PLUs from each applicable store. The TUI shows the first selected outgoing barcode and the total barcode changes found in the MDB. See the archived `logs.txt` for before-and-after values. Test a fresh label on each store before a bulk import. **Version / About** lists the host commands for importer updates and image cleanup.
 
 ### Starsky barcode correction
 

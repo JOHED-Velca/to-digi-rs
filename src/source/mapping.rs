@@ -210,6 +210,7 @@ pub fn normalize_dataset_with_profile(
     store_number: u32,
     profile: Option<&SanitizationProfile>,
 ) -> Result<NormalizationReport, AppError> {
+    crate::config::validate_barcode_template(&mapping.plu_barcode_template)?;
     let suppressed_fields = suppressed_ingredient_fields(profile);
     let ingredients = normalize_ingredients(&dataset.ingredient_rows, &suppressed_fields)?;
     let mut nutrition = normalize_nutrition(&dataset.nutrition_rows)?;
@@ -271,7 +272,7 @@ pub fn normalize_dataset_with_profile(
 
 fn normalize_plu(
     row: &SourceRow,
-    _mapping: &MappingConfig,
+    mapping: &MappingConfig,
     store_number: u32,
     ingredients: &HashMap<JoinKey, String>,
     nutrition: &HashMap<JoinKey, Vec<NutritionFact>>,
@@ -331,6 +332,7 @@ fn normalize_plu(
     let normalized_barcode = normalize_barcode(
         row,
         plu_number,
+        &mapping.plu_barcode_template,
         profile.is_some_and(|p| p.starsky_barcode_prefix),
     )
     .map_err(|err| {
@@ -433,6 +435,7 @@ fn normalize_plu(
 fn normalize_barcode(
     row: &SourceRow,
     plu_number: u64,
+    barcode_template: &str,
     starsky_barcode_prefix: bool,
 ) -> Result<NormalizedBarcode, AppError> {
     let raw_barcode = required_text(row, BARCODE_COLUMNS, "Barcode")?;
@@ -465,7 +468,17 @@ fn normalize_barcode(
         left_pad(&normalized_flag, 2),
         left_pad(barcode, barcode_width)
     );
-    if starsky_barcode_prefix && barcode_width == 5 {
+    if !barcode_template.is_empty() && barcode_template.len() == barcode_width + 2 {
+        let plu_suffix = format!("{plu_number:0barcode_width$}");
+        if plu_suffix.len() == barcode_width {
+            let source_suffix = left_pad(barcode, barcode_width);
+            if (source_suffix == plu_suffix && normalized_flag.len() <= 2)
+                || (barcode.len() == barcode_width + 2 && barcode[2..] == plu_suffix)
+            {
+                data = format!("{}{plu_suffix}", &barcode_template[..2]);
+            }
+        }
+    } else if starsky_barcode_prefix && barcode_width == 5 {
         let legacy = format!("{plu_number:07}");
         if barcode.len() == 7 && barcode.starts_with("02") {
             data = barcode.to_string();
@@ -1810,6 +1823,41 @@ mod tests {
         assert_eq!(plu.barcode_type.as_deref(), Some("5"));
         assert_eq!(plu.barcode_ref_no.as_deref(), Some("5"));
         assert_eq!(plu.barcode.as_deref(), Some("0200001"));
+    }
+
+    #[test]
+    fn installation_barcode_rule_overrides_matching_plu_data_across_stores() {
+        for (template, barcode, format, expected) in [
+            ("12#####", "37", "05", "1200037"),
+            ("12#####", "0200037", "05", "1200037"),
+            ("12#####", "1200037", "05", "1200037"),
+            ("12#####", "12345", "05", "0212345"),
+            ("12#####", "37", "20", "02000037"),
+            ("12######", "37", "20", "12000037"),
+        ] {
+            let mut row = dca_pludata_row("37", "0", "1.99", "0", "");
+            row.values
+                .insert("Barcode".to_string(), barcode.to_string());
+            row.values
+                .insert("Barcode Format".to_string(), format.to_string());
+            let dataset = SourceDataset {
+                plu_rows: vec![row],
+                ..SourceDataset::default()
+            };
+            let mapping = MappingConfig {
+                plu_barcode_template: template.to_string(),
+                ..MappingConfig::default()
+            };
+            for store in [1, 2] {
+                let report = normalize_dataset(&dataset, &mapping, store).expect("normalize");
+                assert_eq!(report.plus[0].store_number, store);
+                assert_eq!(
+                    report.plus[0].barcode.as_deref(),
+                    Some(expected),
+                    "{template}/{barcode}/{format}"
+                );
+            }
+        }
     }
 
     #[test]

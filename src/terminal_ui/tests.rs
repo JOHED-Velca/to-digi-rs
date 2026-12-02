@@ -73,9 +73,43 @@ fn enter_selects_and_escape_returns_and_main_menu_ignores_quit_keys() {
     assert!(!app.should_quit);
     app.handle_key(key(KeyCode::Esc));
     assert!(!app.should_quit);
-    app.selected_index = 6;
+    app.selected_index = 7;
     app.handle_key(key(KeyCode::Enter));
     assert!(app.should_quit);
+}
+
+#[test]
+fn barcode_setup_requires_confirmation_and_is_available_in_guided_import() {
+    let mut app = TerminalApp::new(TerminalUiOptions {
+        default_profile: Some("starsky".to_string()),
+    });
+    app.selected_index = 6;
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.screen, Screen::BarcodeSetup);
+    app.handle_key(key(KeyCode::Enter));
+    for ch in "37 0200037".chars() {
+        app.handle_key(key(KeyCode::Char(ch)));
+    }
+    app.handle_key(key(KeyCode::Enter));
+    assert!(render_to_string(&app, 100, 30).contains("Proposed rule: 02#####"));
+    assert_eq!(app.visible_items()[0], "Cancel");
+    assert!(app.pending_operation.is_none());
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.pending_operation,
+        Some(UiOperation::SaveBarcodeTemplate("02#####".to_string()))
+    );
+
+    let mut guided = TerminalApp::new(TerminalUiOptions {
+        default_profile: None,
+    });
+    guided.screen = Screen::Profile;
+    guided.selected_index = 3;
+    guided.handle_key(key(KeyCode::Enter));
+    assert_eq!(guided.screen, Screen::BarcodeSetup);
+    guided.handle_key(key(KeyCode::Enter));
+    assert_eq!(guided.pending_operation, Some(UiOperation::Analyze));
 }
 
 #[test]
@@ -528,6 +562,7 @@ fn dry_run_result_continue_moves_to_single_live_test() {
         eligible: 10,
         excluded: 1,
         success: true,
+        ..DryRunSummaryView::default()
     });
 
     assert_eq!(
@@ -875,6 +910,7 @@ fn diagnostic_dry_run_and_import_details_are_structured() {
         eligible: 10,
         excluded: 1,
         success: true,
+        ..DryRunSummaryView::default()
     });
     let dry_run = render_to_string(&app, 100, 30);
     assert!(dry_run.contains("Dry-run Details"));

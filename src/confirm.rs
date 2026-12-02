@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
@@ -171,18 +173,17 @@ pub fn write_confirmed_config(path: &Path, new_text: &str) -> Result<PathBuf, Ap
             backup.display()
         ))
     })?;
-    let temp_path = path.with_extension("toml.tmp");
-    let mut temp = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&temp_path)
-        .map_err(|err| {
-            AppError::Config(format!(
-                "failed to create temporary config '{}': {err}",
-                temp_path.display()
-            ))
-        })?;
+    let temp_path = backup.with_extension(format!("{}.tmp", std::process::id()));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut temp = options.open(&temp_path).map_err(|err| {
+        AppError::Config(format!(
+            "failed to create temporary config '{}': {err}",
+            temp_path.display()
+        ))
+    })?;
     temp.write_all(new_text.as_bytes()).map_err(|err| {
         AppError::Config(format!(
             "failed to write temporary config '{}': {err}",
@@ -214,7 +215,7 @@ fn timestamped_backup_path(path: &Path) -> Result<PathBuf, AppError> {
         .ok_or_else(|| AppError::Config(format!("invalid config path '{}'", path.display())))?;
     Ok(path.with_file_name(format!(
         "{file_name}.{}.bak",
-        Local::now().format("%Y%m%d%H%M%S")
+        Local::now().format("%Y%m%d%H%M%S%9f")
     )))
 }
 

@@ -715,8 +715,27 @@ fn read_source_context(
         &dataset.nutrition_rows.len().to_string(),
     )?;
 
+    let installation_barcode_rule = &config.mapping.plu_barcode_template;
+    let mut baseline_mapping = config.mapping.clone();
+    baseline_mapping.plu_barcode_template.clear();
     let raw_normalization_report =
-        normalize_dataset(&dataset, &config.mapping, config.digiweb.store_number)?;
+        normalize_dataset(&dataset, &baseline_mapping, config.digiweb.store_number)?;
+    let starsky_barcode_rule = sanitization_profile
+        .as_ref()
+        .is_some_and(|profile| profile.starsky_barcode_prefix);
+    let raw_barcodes = if installation_barcode_rule.is_empty() && !starsky_barcode_rule {
+        std::collections::HashMap::new()
+    } else {
+        raw_normalization_report
+            .plus
+            .iter()
+            .filter_map(|plu| {
+                plu.barcode
+                    .clone()
+                    .map(|barcode| ((plu.plu_number, plu.department_number), barcode))
+            })
+            .collect()
+    };
     let raw_validation_report = validate_plus(&raw_normalization_report.plus);
     let raw_valid_plus =
         valid_plu_candidates(&raw_normalization_report.plus, &raw_validation_report);
@@ -756,29 +775,6 @@ fn read_source_context(
                 config.digiweb.store_number,
                 Some(&profile),
             )?;
-            if profile.starsky_barcode_prefix {
-                let raw_barcodes = raw_normalization_report
-                    .plus
-                    .iter()
-                    .map(|plu| ((plu.plu_number, plu.department_number), &plu.barcode))
-                    .collect::<std::collections::HashMap<_, _>>();
-                let mut changed = 0;
-                for plu in &normalization_report.plus {
-                    if let Some(Some(old)) = raw_barcodes
-                        .get(&(plu.plu_number, plu.department_number))
-                        .copied()
-                        && let Some(new) = &plu.barcode
-                        && old != new
-                    {
-                        logger.line(format!(
-                            "Starsky barcode change for PLU {}: {old} -> {new}",
-                            plu.plu_number
-                        ))?;
-                        changed += 1;
-                    }
-                }
-                logger.kv("Starsky existing barcode changes", &changed.to_string())?;
-            }
             let validation_report = validate_plus(&normalization_report.plus);
             let valid_plus = valid_plu_candidates(&normalization_report.plus, &validation_report);
             let after_invalid =
@@ -812,8 +808,40 @@ fn read_source_context(
             )?;
             (sanitized.dataset, normalization_report, Some(integration))
         } else {
-            (dataset, raw_normalization_report, None)
+            let normalized = if installation_barcode_rule.is_empty() {
+                raw_normalization_report
+            } else {
+                normalize_dataset(&dataset, &config.mapping, config.digiweb.store_number)?
+            };
+            (dataset, normalized, None)
         };
+    let mut barcode_changes = 0;
+    if !installation_barcode_rule.is_empty() || starsky_barcode_rule {
+        let label = if installation_barcode_rule.is_empty() {
+            "Starsky"
+        } else {
+            "Installation"
+        };
+        if !installation_barcode_rule.is_empty() {
+            logger.kv("Installation barcode rule", installation_barcode_rule)?;
+        }
+        for plu in &normalization_report.plus {
+            if let Some(old) = raw_barcodes.get(&(plu.plu_number, plu.department_number))
+                && let Some(new) = &plu.barcode
+                && old != new
+            {
+                logger.line(format!(
+                    "{label} barcode change for PLU {}: {old} -> {new}",
+                    plu.plu_number
+                ))?;
+                barcode_changes += 1;
+            }
+        }
+        logger.kv(
+            &format!("{label} existing barcode changes"),
+            &barcode_changes.to_string(),
+        )?;
+    }
     let placeholder_ignored = normalization_report
         .row_issues
         .iter()
@@ -1014,6 +1042,7 @@ fn read_source_context(
         validation_report,
         source_identity,
         sanitization,
+        barcode_changes,
         placeholder_ignored,
         invalid_source_rows,
         validation_skipped,
@@ -2808,6 +2837,7 @@ struct SourceContext {
     validation_report: ValidationReport,
     source_identity: SourceIdentity,
     sanitization: Option<SanitizationIntegration>,
+    barcode_changes: usize,
     placeholder_ignored: usize,
     invalid_source_rows: usize,
     validation_skipped: usize,

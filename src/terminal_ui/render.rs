@@ -112,8 +112,11 @@ fn render_screen(frame: &mut ratatui::Frame<'_>, area: Rect, app: &TerminalApp) 
                     app.selected_profile.as_deref().unwrap_or("Generic")
                 )),
                 Line::from("Bigway - customer-specific nutrition and sanitization mappings."),
-                Line::from("Starsky - customer-specific validation and field defaults."),
+                Line::from(
+                    "Starsky - field defaults and 02 prefix repair for legacy PLU barcodes.",
+                ),
             ],
+            Screen::BarcodeSetup => render_barcode_setup(app),
             Screen::Analysis => render_analysis_body(app, body_width),
             Screen::Diagnostics => render_diagnostics_body(app),
             Screen::References => vec![
@@ -134,7 +137,12 @@ fn render_screen(frame: &mut ratatui::Frame<'_>, area: Rect, app: &TerminalApp) 
             Screen::FullImportProgress => render_full_import_progress_body(app),
             Screen::Completion => render_completion_body(app),
             Screen::Version => vec![
-                Line::from(format!("to-digi-rs v{}", env!("CARGO_PKG_VERSION"))),
+                Line::from(format!(
+                    "Image: {}",
+                    crate::deployment::default_image_reference()
+                )),
+                Line::from("On host: ./to-digi.sh update"),
+                Line::from("On host: ./to-digi.sh cleanup_images"),
                 Line::from("Purpose: one-shot MDB → DIGIweb PLU import"),
                 Line::from("Source: ~/digi/plu.mdb"),
                 Line::from(format!("Target: {}", configured_target())),
@@ -142,7 +150,7 @@ fn render_screen(frame: &mut ratatui::Frame<'_>, area: Rect, app: &TerminalApp) 
                 Line::from("Safety: ambiguous submissions are never blindly retried."),
                 Line::from(""),
                 Line::from("Guided Import → Deployment Check"),
-                Line::from("→ DIGIweb Configuration → Customer Profile"),
+                Line::from("→ DIGIweb Configuration → Profile → Barcodes"),
                 Line::from("→ MDB Analysis → Diagnostics"),
                 Line::from("→ Confirm References → Readiness Verification"),
                 Line::from("→ Dry Run → Single-PLU Live Test"),
@@ -204,15 +212,43 @@ fn render_screen(frame: &mut ratatui::Frame<'_>, area: Rect, app: &TerminalApp) 
     }
 }
 
+fn render_barcode_setup(app: &TerminalApp) -> Vec<Line<'static>> {
+    let current = match AppConfig::load(Path::new("config.toml")) {
+        Ok(config) if config.mapping.plu_barcode_template.is_empty() => {
+            "Profile defaults".to_string()
+        }
+        Ok(config) => config.mapping.plu_barcode_template,
+        Err(_) => "Configuration unavailable".to_string(),
+    };
+    let mut lines = vec![Line::from(format!("Installation rule: {current}"))];
+    match app.barcode_draft.as_deref() {
+        Some("") => lines.push(Line::from("Proposed rule: Profile defaults")),
+        Some(template) => {
+            lines.push(Line::from(format!("Example: {}", app.input_buffer)));
+            lines.push(Line::from(format!("Proposed rule: {template}")));
+            lines.push(Line::from("# represents a zero-padded PLU digit."));
+        }
+        None => lines.push(Line::from(
+            "Use a known working seven- or eight-digit PLU barcode.",
+        )),
+    }
+    lines.push(Line::from(
+        "The saved rule applies to all stores in this installation.",
+    ));
+    lines
+}
+
 fn render_input_body(app: &TerminalApp, mode: InputMode) -> Vec<Line<'static>> {
     let title = match mode {
         InputMode::DigiwebHost => "DIGIweb Host",
         InputMode::Secret => "Client Secret",
+        InputMode::BarcodeExample => "Enter PLU and working barcode, e.g. 37 0200037",
         InputMode::DryRunPlu | InputMode::LivePlu => "Specific PLU",
     };
     let prompt = match mode {
         InputMode::DigiwebHost => "Enter save    Esc cancel",
         InputMode::Secret => "Enter save    Esc cancel",
+        InputMode::BarcodeExample => "Enter preview    Esc cancel",
         InputMode::DryRunPlu | InputMode::LivePlu => "Enter run    Esc cancel",
     };
     let display_value = if mode == InputMode::Secret {
@@ -472,6 +508,9 @@ fn render_dry_run_body(app: &TerminalApp) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if let Some(plu) = summary.selected_plu {
         lines.push(Line::from(format!("PLU {plu}")));
+        if let Some(barcode) = &summary.sample_barcode {
+            lines.push(Line::from(format!("Outgoing barcode: {barcode}")));
+        }
         lines.push(Line::from(""));
     }
     lines.push(status_line(
@@ -487,6 +526,10 @@ fn render_dry_run_body(app: &TerminalApp) -> Vec<Line<'static>> {
     lines.push(Line::from(""));
     lines.push(Line::from(format!("Selected {}", summary.selected)));
     lines.push(Line::from(format!("Would submit {}", summary.would_submit)));
+    lines.push(Line::from(format!(
+        "Outgoing barcode changes: {}",
+        summary.barcode_changes
+    )));
     lines.push(Line::from(format!("Eligible {}", summary.eligible)));
     lines.push(Line::from(format!("Excluded {}", summary.excluded)));
     lines
@@ -1142,6 +1185,7 @@ fn footer_text(app: &TerminalApp) -> &'static str {
     if app.input_mode.is_some() {
         return match app.input_mode {
             Some(InputMode::DryRunPlu | InputMode::LivePlu) => "Enter run    Esc cancel",
+            Some(InputMode::BarcodeExample) => "Enter preview    Esc cancel",
             _ => "Enter save    Esc cancel",
         };
     }

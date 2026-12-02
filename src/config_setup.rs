@@ -50,7 +50,7 @@ pub fn apply_customer_config_update_to_text(
         let old_base = digiweb_string(&parsed, "base_url")?.unwrap_or("https://CHANGE_ME");
         let old_base_host = parse_url_host(old_base).ok().flatten();
         let new_base = replace_absolute_url_host("digiweb.base_url", old_base, &host)?;
-        updated = set_digiweb_string(&updated, "base_url", &new_base);
+        updated = set_config_string(&updated, "digiweb", "base_url", &new_base);
         fields_updated.push("digiweb.base_url");
 
         if let Some(token_url) = digiweb_string(&parsed, "token_url")?
@@ -58,7 +58,7 @@ pub fn apply_customer_config_update_to_text(
             && should_update_absolute_endpoint(token_url, old_base_host.as_deref())?
         {
             let new_token_url = replace_absolute_url_host("digiweb.token_url", token_url, &host)?;
-            updated = set_digiweb_string(&updated, "token_url", &new_token_url);
+            updated = set_config_string(&updated, "digiweb", "token_url", &new_token_url);
             fields_updated.push("digiweb.token_url");
         }
     }
@@ -69,12 +69,31 @@ pub fn apply_customer_config_update_to_text(
                 "DIGIweb client secret must not be empty".to_string(),
             ));
         }
-        updated = set_digiweb_string(&updated, "client_secret", value);
+        updated = set_config_string(&updated, "digiweb", "client_secret", value);
         fields_updated.push("digiweb.client_secret");
     }
     toml::from_str::<crate::config::AppConfig>(&updated)
         .map_err(|err| AppError::Config(format!("updated config.toml is invalid: {err}")))?;
     Ok((updated, fields_updated))
+}
+
+pub fn save_barcode_template(path: &Path, template: &str) -> Result<(), AppError> {
+    crate::config::validate_barcode_template(template)?;
+    let current = std::fs::read_to_string(path)
+        .map_err(|err| AppError::Config(format!("failed to read config.toml: {err}")))?;
+    let updated = set_config_string(&current, "mapping", "plu_barcode_template", template);
+    let parsed: crate::config::AppConfig = toml::from_str(&updated).map_err(|_| {
+        AppError::Config("Could not update the barcode rule in config.toml.".to_string())
+    })?;
+    if parsed.mapping.plu_barcode_template != template {
+        return Err(AppError::Config(
+            "Could not locate the barcode setting in [mapping].".to_string(),
+        ));
+    }
+    if updated != current {
+        write_confirmed_config(path, &updated)?;
+    }
+    Ok(())
 }
 
 fn digiweb_string<'a>(parsed: &'a toml::Value, key: &str) -> Result<Option<&'a str>, AppError> {
@@ -232,10 +251,16 @@ fn valid_dns_label(label: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
 }
 
-fn set_digiweb_string(config_text: &str, key: &str, value: &str) -> String {
+fn set_config_string(config_text: &str, section: &str, key: &str, value: &str) -> String {
     let rendered = format!("{key} = {}", toml_string(value));
     let lines = config_text.lines().collect::<Vec<_>>();
-    let section_start = lines.iter().position(|line| line.trim() == "[digiweb]");
+    let heading = format!("[{section}]");
+    let section_start = lines.iter().position(|line| {
+        line.split_once('#')
+            .map_or(*line, |(before, _)| before)
+            .trim()
+            == heading
+    });
     let mut output = Vec::<String>::new();
     match section_start {
         Some(start) => {
@@ -265,7 +290,7 @@ fn set_digiweb_string(config_text: &str, key: &str, value: &str) -> String {
             if output.last().is_some_and(|line| !line.trim().is_empty()) {
                 output.push(String::new());
             }
-            output.push("[digiweb]".to_string());
+            output.push(heading);
             output.push(rendered);
         }
     }
@@ -288,7 +313,10 @@ fn is_key_line(line: &str, key: &str) -> bool {
 
 fn is_section_header(line: &str) -> bool {
     let trimmed = line.trim();
-    trimmed.starts_with('[') && trimmed.ends_with(']')
+    let header = trimmed
+        .split_once('#')
+        .map_or(trimmed, |(before, _)| before.trim_end());
+    header.starts_with('[') && header.ends_with(']')
 }
 
 #[cfg(test)]
@@ -302,6 +330,50 @@ mod tests {
 
     fn secret(value: &str) -> SecretString {
         SecretString::new(value.to_string())
+    }
+
+    #[test]
+    fn barcode_example_saves_and_clears_only_the_installation_rule() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let original = "[digiweb]\nstore_number = 42\n\n[mapping] # keep this comment\nmain_plu_table = \"Products\"\n";
+        fs::write(&path, original).expect("config");
+        for (example, expected) in [("37 0200037", "02#####"), ("497 12000497", "12######")] {
+            assert_eq!(
+                crate::config::infer_barcode_template(example).as_deref(),
+                Ok(expected)
+            );
+        }
+        for example in [
+            "37",
+            "37 0200041",
+            "37 ABC0037",
+            "37 0200037 extra",
+            "0 0200000",
+        ] {
+            assert!(
+                crate::config::infer_barcode_template(example).is_err(),
+                "{example}"
+            );
+        }
+
+        save_barcode_template(&path, "02#####").expect("save");
+        assert!(
+            fs::read_to_string(&path)
+                .expect("read")
+                .starts_with(original)
+        );
+        assert_eq!(
+            AppConfig::load(&path)
+                .expect("load")
+                .mapping
+                .plu_barcode_template,
+            "02#####"
+        );
+        save_barcode_template(&path, "").expect("clear");
+        let restored = AppConfig::load(&path).expect("load cleared");
+        assert!(restored.mapping.plu_barcode_template.is_empty());
+        assert_eq!(restored.mapping.main_plu_table, "Products");
     }
 
     #[test]

@@ -21,6 +21,10 @@ poll_interval_millis = 500
 # Use 1 for the original strictly sequential submit-then-poll behavior.
 max_in_flight = 16
 
+[mapping]
+# Optional installation-wide override, set through Configure Barcodes in the TUI.
+plu_barcode_template = ""
+
 [profiles]
 # Generic deployments do not apply a sanitization profile by default.
 # Set to "starsky", "bigway", or use --sanitize-profile for a customer-specific file.

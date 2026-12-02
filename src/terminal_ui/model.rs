@@ -14,6 +14,7 @@ pub enum Screen {
     DeploymentCheck,
     DigiwebConfig,
     Profile,
+    BarcodeSetup,
     Analysis,
     Diagnostics,
     References,
@@ -37,6 +38,7 @@ impl Screen {
             Self::DeploymentCheck => "Deployment Check",
             Self::DigiwebConfig => "DIGIweb Configuration",
             Self::Profile => "Customer Profile",
+            Self::BarcodeSetup => "Barcode Configuration",
             Self::Analysis => "MDB Analysis",
             Self::Diagnostics => "Diagnostics",
             Self::References => "Required DIGIweb References",
@@ -66,6 +68,7 @@ pub enum UiOperation {
     DeploymentCheck,
     SaveHost(String),
     SaveSecret(String),
+    SaveBarcodeTemplate(String),
     Analyze,
     Diagnose,
     ConfirmReferences,
@@ -81,6 +84,7 @@ pub enum UiOperation {
 pub enum InputMode {
     DigiwebHost,
     Secret,
+    BarcodeExample,
     DryRunPlu,
     LivePlu,
 }
@@ -148,6 +152,8 @@ pub struct DryRunSummaryView {
     pub eligible: usize,
     pub excluded: usize,
     pub success: bool,
+    pub barcode_changes: usize,
+    pub sample_barcode: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -102,6 +102,7 @@ pub struct MappingConfig {
     pub main_plu_table: String,
     pub ingredient_table: String,
     pub nutrition_table: String,
+    pub plu_barcode_template: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -166,8 +167,45 @@ impl Default for MappingConfig {
             main_plu_table: "Pludata".to_string(),
             ingredient_table: "PluIng".to_string(),
             nutrition_table: String::new(),
+            plu_barcode_template: String::new(),
         }
     }
+}
+
+pub fn validate_barcode_template(template: &str) -> Result<(), AppError> {
+    let valid = template.is_empty()
+        || (matches!(template.len(), 7 | 8)
+            && template.bytes().take(2).all(|byte| byte.is_ascii_digit())
+            && template.bytes().skip(2).all(|byte| byte == b'#'));
+    if !valid {
+        return Err(AppError::Config(
+            "mapping.plu_barcode_template must be empty or contain two flag digits followed by five or six # characters".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn infer_barcode_template(example: &str) -> Result<String, &'static str> {
+    let mut fields = example.split_whitespace();
+    let plu = fields
+        .next()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|plu| *plu > 0)
+        .ok_or("Enter a positive PLU number followed by its working barcode.")?;
+    let barcode = fields
+        .next()
+        .ok_or("Enter the working barcode after the PLU number.")?;
+    if fields.next().is_some()
+        || !matches!(barcode.len(), 7 | 8)
+        || !barcode.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err("Enter a PLU number and a seven- or eight-digit barcode, such as 37 0200037.");
+    }
+    let width = barcode.len() - 2;
+    if barcode[2..] != format!("{plu:0width$}") {
+        return Err("The barcode must end with this PLU number padded to five or six digits.");
+    }
+    Ok(format!("{}{}", &barcode[..2], "#".repeat(width)))
 }
 
 impl AppConfig {
@@ -179,6 +217,7 @@ impl AppConfig {
                 fs::read_to_string(path).map_err(|err| AppError::Config(err.to_string()))?;
             toml::from_str(&contents).map_err(|err| AppError::Config(err.to_string()))?
         };
+        validate_barcode_template(&config.mapping.plu_barcode_template)?;
         config.apply_environment_overrides()?;
         Ok(config)
     }

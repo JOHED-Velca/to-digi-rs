@@ -45,6 +45,10 @@ impl TerminalApp {
     }
 
     pub(super) fn go_back(&mut self) {
+        if self.screen == Screen::BarcodeSetup && self.barcode_draft.take().is_some() {
+            self.selected_index = 0;
+            return;
+        }
         if let Some(screen) = self.history.pop() {
             self.screen = screen;
             self.selected_index = 0;
@@ -92,6 +96,7 @@ impl TerminalApp {
                 3 => self.push_screen(Screen::DigiwebConfig),
                 4 => self.push_screen_with_operation(Screen::ReadinessReady, UiOperation::Verify),
                 5 => self.push_screen(Screen::Version),
+                6 => self.push_screen(Screen::BarcodeSetup),
                 _ => self.should_quit = true,
             },
             Screen::DeploymentCheck => match self.selected_index {
@@ -117,8 +122,25 @@ impl TerminalApp {
                 0 => self.selected_profile = None,
                 1 => self.selected_profile = Some("bigway".to_string()),
                 2 => self.selected_profile = Some("starsky".to_string()),
-                3 => self.push_screen_with_operation(Screen::Analysis, UiOperation::Analyze),
-                _ => {}
+                3 => self.push_screen(Screen::BarcodeSetup),
+                _ => self.go_back(),
+            },
+            Screen::BarcodeSetup => match self.menu_items()[self.selected_index].as_str() {
+                "Continue to Analysis" => {
+                    self.push_screen_with_operation(Screen::Analysis, UiOperation::Analyze)
+                }
+                "Enter Working Example" => self.start_input(InputMode::BarcodeExample, ""),
+                "Use Profile Defaults" => {
+                    self.barcode_draft = Some(String::new());
+                    self.selected_index = 0;
+                }
+                "Save Rule" => {
+                    if let Some(template) = &self.barcode_draft {
+                        self.pending_operation =
+                            Some(UiOperation::SaveBarcodeTemplate(template.clone()));
+                    }
+                }
+                _ => self.go_back(),
             },
             Screen::Analysis => match self.selected_index {
                 0 => self.push_screen_with_operation(Screen::Diagnostics, UiOperation::Diagnose),
@@ -305,6 +327,17 @@ impl TerminalApp {
                     let secret = std::mem::take(&mut self.input_buffer);
                     self.pending_operation = Some(UiOperation::SaveSecret(secret));
                 }
+                InputMode::BarcodeExample => {
+                    match crate::config::infer_barcode_template(&self.input_buffer) {
+                        Ok(template) => {
+                            self.barcode_draft = Some(template);
+                            self.input_mode = None;
+                            self.input_error = None;
+                            self.selected_index = 0;
+                        }
+                        Err(err) => self.input_error = Some(err.to_string()),
+                    }
+                }
                 InputMode::DryRunPlu | InputMode::LivePlu => {
                     match parse_plu_input(&self.input_buffer) {
                         Ok(plu) => {
@@ -333,6 +366,11 @@ impl TerminalApp {
                 match mode {
                     InputMode::DigiwebHost => self.input_buffer.push(ch),
                     InputMode::Secret => self.input_buffer.push(ch),
+                    InputMode::BarcodeExample
+                        if !ch.is_control() && self.input_buffer.len() < 40 =>
+                    {
+                        self.input_buffer.push(ch)
+                    }
                     InputMode::DryRunPlu | InputMode::LivePlu if ch.is_ascii_digit() => {
                         self.input_buffer.push(ch)
                     }

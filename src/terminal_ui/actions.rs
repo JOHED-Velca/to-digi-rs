@@ -6,7 +6,9 @@ use ratatui::backend::Backend;
 
 use crate::cli::ConfirmTarget;
 use crate::config::AppConfig;
-use crate::config_setup::{apply_customer_config_update, validate_digiweb_host};
+use crate::config_setup::{
+    apply_customer_config_update, save_barcode_template, validate_digiweb_host,
+};
 use crate::confirm::{
     ConfirmationPlan, apply_confirmation_to_config_text, render_confirmation_preview,
     write_confirmed_config,
@@ -51,6 +53,7 @@ pub(super) async fn run_ui_operation<B: Backend>(
         UiOperation::DeploymentCheck => "Checking deployment...".to_string(),
         UiOperation::SaveHost(_) => "Saving DIGIweb host...".to_string(),
         UiOperation::SaveSecret(_) => "Saving client secret...".to_string(),
+        UiOperation::SaveBarcodeTemplate(_) => "Saving barcode configuration...".to_string(),
         UiOperation::Analyze => "Analyzing MDB...".to_string(),
         UiOperation::Diagnose => "Building diagnostics...".to_string(),
         UiOperation::ConfirmReferences => "Recording confirmations...".to_string(),
@@ -95,6 +98,20 @@ pub(super) async fn run_ui_operation<B: Backend>(
                     Err(err)
                 }
             }
+        }
+        UiOperation::SaveBarcodeTemplate(template) => {
+            save_barcode_template(Path::new("config.toml"), &template).map(|_| {
+                app.barcode_draft = None;
+                app.input_buffer.clear();
+                app.analysis = None;
+                app.diagnostics = None;
+                app.readiness = None;
+                app.dry_run = None;
+                app.selected_store_number = None;
+                app.selected_index = 0;
+                "Barcode configuration saved for all stores. Run a dry run before importing."
+                    .to_string()
+            })
         }
         UiOperation::Analyze => match run_analysis_service(app.selected_profile.clone(), logger) {
             Ok(summary) => {
@@ -650,6 +667,8 @@ fn run_dry_run_service(
         eligible: manifest.summary.valid,
         excluded: manifest.summary.customer_action_required,
         success: dry_run_selected_success(&manifest),
+        barcode_changes: source.barcode_changes,
+        sample_barcode: selected_plus.first().and_then(|plu| plu.barcode.clone()),
     })
 }
 
