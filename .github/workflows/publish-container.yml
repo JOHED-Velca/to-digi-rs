@@ -32,7 +32,6 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       image: ${{ steps.resolve.outputs.image }}
       is_rc: ${{ steps.resolve.outputs.is_rc }}
-      stable_image: ${{ steps.resolve.outputs.stable_image }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -64,9 +63,6 @@ jobs:
             echo "version=$version"
             echo "image=$image"
             echo "is_rc=$is_rc"
-            if [[ "$version" != *-* ]]; then
-              echo "stable_image=${IMAGE_NAME}:latest"
-            fi
           } >> "$GITHUB_OUTPUT"
 
       - name: Verify README release image
@@ -164,7 +160,7 @@ jobs:
           tags: |
             ${{ needs.release-metadata.outputs.image }}
             ${{ env.IMAGE_NAME }}:${{ needs.release-metadata.outputs.tag }}
-            ${{ needs.release-metadata.outputs.stable_image }}
+            ${{ env.IMAGE_NAME }}:latest
           labels: |
             org.opencontainers.image.title=to-digi-rs
             org.opencontainers.image.description=One-shot DIGIweb PLU importer

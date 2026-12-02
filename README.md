@@ -4,6 +4,18 @@
 
 It is not a GUI, service, scheduler, folder watcher, staging database, or permanent sync loop.
 
+## What's new in v0.10.0-alpha.9
+
+- `./to-digi.sh update` follows the latest published importer image, including prereleases.
+- `./to-digi.sh cleanup_images` removes old local importer release tags while keeping the image pinned by the installed launcher.
+
+## What's new in v0.10.0-alpha.8
+
+- The Starsky profile now adds the `02` prefix to legacy seven-digit barcodes derived from the PLU number. Dry-run logs show the old and new values so you can identify affected PLUs before importing. See [Starsky barcode correction](#starsky-barcode-correction).
+- The deployment now includes `to-digi.sh`. It pulls the selected importer image, refreshes generated files, and verifies the launcher's image while preserving customer configuration and previous output. See [Update an existing device](#update-an-existing-device).
+
+Download the [alpha.8 deployment bundle from GitHub Actions](https://github.com/JOHED-Velca/to-digi-rs/actions/runs/46928421332/artifacts/15632173572) or pull `ghcr.io/johed-velca/to-digi-rs:0.10.0-alpha.8`.
+
 ## Quick Start
 
 Place the customer MDB on the host at:
@@ -74,7 +86,7 @@ unset GHCR_TOKEN
 Use the release tag supplied for the customer. To test the current guided-UI prerelease:
 
 ```bash
-export IMAGE="ghcr.io/johed-velca/to-digi-rs:0.10.0-alpha.8"
+export IMAGE="ghcr.io/johed-velca/to-digi-rs:0.10.0-alpha.9"
 docker pull "$IMAGE"
 ```
 
@@ -134,18 +146,20 @@ On first launch, use the guided screens to:
 7. Complete a successful single-PLU live test before allowing a full import.
 8. Review the completion result and files under `output/`.
 
-### Update an existing device to the latest release
+### Update an existing device
 
-Run the updater from the existing deployment directory while the importer is idle.
+Run these commands from the importer directory, where `to-digi` and `to-digi.sh` live, while the importer is idle. `digiweb.sh` manages the separate DIGIweb application.
 
 ```bash
 ./to-digi.sh update
 ./to-digi version
 ```
 
-The updater pulls the latest stable release, uses the image to refresh generated files, and checks that the launcher points to that image. The refresh preserves `config.toml`, the MDB, and previous output, and backs up changed generated files. After a successful stable update, Docker removes old tagged images from the importer repository without forcing removal. Other repositories and the current image are excluded. A rollback may require pulling an older image again.
+An existing alpha.8 updater can run this command as soon as the `latest` image is published. The update installs the new updater. If you do not have `to-digi.sh`, copy it from the deployment bundle into the importer directory and run `chmod +x ./to-digi.sh` first.
 
-Use `./to-digi.sh update RELEASE_VERSION` for a supplied prerelease or rollback. A version-pinned update skips image cleanup. For an existing installation without `to-digi.sh`, copy the script from the new deployment bundle into the directory containing `to-digi` and make it executable. The versionless command becomes available when a stable release is published with the `latest` tag.
+The updater backs up changed generated files and preserves `config.toml`, the MDB, and previous output. Updating the importer leaves live PLU data untouched. A versionless update removes old local importer release tags after verifying the new image. Use `./to-digi.sh update RELEASE_VERSION` to pin a version and skip automatic cleanup.
+
+To clean old local importer images separately, run `./to-digi.sh cleanup_images`. It keeps the image pinned by the installed launcher and never forces Docker to remove an image. Docker may retain images in use. A rollback may require pulling an older image again.
 
 The generated `to-digi` launcher mounts:
 
@@ -225,13 +239,29 @@ The chosen store is applied to the dry-run payload, every PLU in the live operat
 
 ### Starsky barcode correction
 
-The Starsky profile converts legacy seven-digit, zero-padded PLU barcodes such as `0000037` and `0000497` to `0200037` and `0200497`. It preserves already-prefixed seven-digit values and leaves unrelated barcode patterns on their existing mapping. The dry-run log lists changed outgoing barcodes from the MDB. That report cannot identify differences between the MDB and the live catalog.
+The Starsky profile converts legacy seven-digit, zero-padded PLU barcodes such as `0000037` and `0000497` to `0200037` and `0200497`. It preserves already-prefixed seven-digit values and applies the existing mapping to unrelated barcode patterns. The dry-run log lists changed outgoing barcodes from the MDB. Use each store's current export because the dry run reads the MDB and makes no live catalog queries.
 
-1. In development, install the release containing the fix and run `./to-digi dry-run --profile starsky` on a representative export. Review the `Starsky barcode change` entries in the archived log and address duplicate-barcode or other validation findings.
-2. On the customer deployment, install the same release and take a DIGIweb backup. For each store, use a current MDB export for that store at `~/digi/plu.mdb`. The importer submits full PLU records, so an older export can overwrite changes made since the export.
-3. Set `TO_DIGI_RS_STORE_NUMBER` to the intended store number for the session. Run `./to-digi dry-run --profile starsky` and `./to-digi verify --profile starsky`. Check the actual resolved store name and number in the verification output. If only one store is visible to the credentials, the importer automatically selects it. Stop if it differs from the intended target.
-4. Run `./to-digi import --profile starsky --plu PLU_NUMBER` with a PLU that the dry-run log identified for that store. Confirm the import completed and scan a label at that store.
-5. If the current export is approved for a full upsert, run `./to-digi import --profile starsky` for that store and review the import manifest for skipped, failed, and unknown records. For isolated corrections, use the single-PLU command for the affected records. Repeat with the other store's export and store number.
+1. Update the importer and take a DIGIweb backup before any live writes.
+2. Put a current export for the first store at `~/digi/plu.mdb`. Keep both original store exports separately. The importer submits full PLU records, so stale data can overwrite changes made in DIGIweb.
+3. Set the store number and run a dry run and readiness check. Replace `123` with the actual DIGIweb store number.
+
+   ```bash
+   export TO_DIGI_RS_STORE_NUMBER=123
+   ./to-digi dry-run --profile starsky
+   grep -F 'Starsky barcode change for PLU' output/latest/logs.txt
+   ./to-digi verify --profile starsky
+   ```
+
+   Save the dry-run folder path printed by the command. Review the reported barcode changes and any skipped or duplicate records. Confirm the resolved store name and number in verification. The importer automatically selects a store if the credentials see only one, so stop if the resolved store differs from the intended one.
+4. Test one affected PLU from that store's dry-run log. Here `37` is an example.
+
+   ```bash
+   ./to-digi import --profile starsky --plu 37
+   ```
+
+   Confirm the import succeeded and scan a fresh label at that store.
+5. Use the same single-PLU command for the remaining affected records if you want to submit only those PLUs. If there are many changes and the entire current export is approved for reimport, run `./to-digi import --profile starsky` and review the manifest for skipped, failed, and unknown records. The bulk command submits all eligible PLUs in the export.
+6. Replace `~/digi/plu.mdb` with the second store's export, set its store number, and repeat steps 3–5.
 
 ## Architecture
 

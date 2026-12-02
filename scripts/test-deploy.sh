@@ -519,8 +519,7 @@ test_publish_workflow_supports_prereleases() {
     assert_contains "$workflow" "platforms: linux/amd64"
     assert_contains "$workflow" "to-digi-rs-deploy-\${{ needs.release-metadata.outputs.tag }}.tar.gz"
     assert_not_contains "$workflow" "to-digi-rs-deploy-v0.8.0"
-    assert_contains "$workflow" 'if [[ "$version" != *-* ]]; then'
-    assert_contains "$workflow" 'stable_image=${IMAGE_NAME}:latest'
+    assert_contains "$workflow" '${{ env.IMAGE_NAME }}:latest'
 
     local version
     for version in 0.10.0 0.10.0-alpha.1 0.10.0-alpha.25 0.10.0-beta.1 0.10.0-rc.1; do
@@ -564,6 +563,12 @@ DOCKER
     UPDATE_LOG="$log" DOCKER_BIN="$fake" "$deploy_dir/to-digi.sh" update
     assert_contains "$log" "image rm ghcr.io/johed-velca/to-digi-rs:0.9.0"
     assert_not_contains "$log" "image rm ghcr.io/johed-velca/to-digi-rs:0.10.0"
+    assert_not_contains "$log" "image rm unrelated"
+    : >"$log"
+    UPDATE_LOG="$log" DOCKER_BIN="$fake" "$deploy_dir/to-digi.sh" cleanup_images
+    assert_contains "$log" "image rm ghcr.io/johed-velca/to-digi-rs:0.9.0"
+    assert_not_contains "$log" "pull "
+    assert_not_contains "$log" "run --rm"
     assert_not_contains "$log" "image rm unrelated"
 }
 
