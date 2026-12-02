@@ -328,7 +328,12 @@ fn normalize_plu(
             format!("invalid group: {err}"),
         )
     })?;
-    let normalized_barcode = normalize_barcode(row).map_err(|err| {
+    let normalized_barcode = normalize_barcode(
+        row,
+        plu_number,
+        profile.is_some_and(|p| p.starsky_barcode_prefix),
+    )
+    .map_err(|err| {
         row_issue(
             row,
             Some(plu_number),
@@ -425,7 +430,11 @@ fn normalize_plu(
     })
 }
 
-fn normalize_barcode(row: &SourceRow) -> Result<NormalizedBarcode, AppError> {
+fn normalize_barcode(
+    row: &SourceRow,
+    plu_number: u64,
+    starsky_barcode_prefix: bool,
+) -> Result<NormalizedBarcode, AppError> {
     let raw_barcode = required_text(row, BARCODE_COLUMNS, "Barcode")?;
     let barcode = raw_barcode.trim();
     if barcode.is_empty() {
@@ -451,11 +460,22 @@ fn normalize_barcode(row: &SourceRow) -> Result<NormalizedBarcode, AppError> {
     } else {
         5
     };
-    let data = format!(
+    let mut data = format!(
         "{}{}",
         left_pad(&normalized_flag, 2),
         left_pad(barcode, barcode_width)
     );
+    if starsky_barcode_prefix && barcode_width == 5 {
+        let legacy = format!("{plu_number:07}");
+        if barcode.len() == 7 && barcode.starts_with("02") {
+            data = barcode.to_string();
+        } else if plu_number <= 99_999
+            && (data == legacy
+                || (barcode == legacy && matches!(normalized_flag.as_str(), "0" | "2")))
+        {
+            data = format!("02{plu_number:05}");
+        }
+    }
     let barcode_ref_no = if normalized_format.is_empty()
         || normalized_format == "0"
         || raw_format.trim().eq_ignore_ascii_case("00")
@@ -1111,6 +1131,7 @@ mod tests {
             },
             rules: Vec::new(),
             selling_date_term: None,
+            starsky_barcode_prefix: false,
             nutrition_remap: vec![
                 NutritionRemapRule {
                     source_field: "Ing Name 95".to_string(),
@@ -1789,6 +1810,45 @@ mod tests {
         assert_eq!(plu.barcode_type.as_deref(), Some("5"));
         assert_eq!(plu.barcode_ref_no.as_deref(), Some("5"));
         assert_eq!(plu.barcode.as_deref(), Some("0200001"));
+    }
+
+    #[test]
+    fn starsky_repairs_only_legacy_plu_barcodes() {
+        let profile: SanitizationProfile =
+            toml::from_str(include_str!("../../profiles/starsky.toml")).expect("profile");
+        for (plu, barcode, flag, format, expected) in [
+            ("37", "37", "00", "05", "0200037"),
+            ("497", "0000497", "", "05", "0200497"),
+            ("497", "0200497", "02", "05", "0200497"),
+            ("37", "00037", "02", "05", "0200037"),
+            ("37", "12345", "00", "05", "0012345"),
+            ("37", "37", "03", "05", "0300037"),
+            ("37", "37", "00", "20", "00000037"),
+            ("123456", "123456", "00", "05", "00123456"),
+        ] {
+            let mut row = dca_pludata_row(plu, "0", "1.99", "0", "");
+            row.values
+                .insert("Barcode".to_string(), barcode.to_string());
+            row.values.insert("Flag Data".to_string(), flag.to_string());
+            row.values
+                .insert("Barcode Format".to_string(), format.to_string());
+            let dataset = SourceDataset {
+                plu_rows: vec![row],
+                ..SourceDataset::default()
+            };
+            let report = normalize_dataset_with_profile(
+                &dataset,
+                &MappingConfig::default(),
+                1,
+                Some(&profile),
+            )
+            .expect("normalize");
+            assert_eq!(
+                report.plus[0].barcode.as_deref(),
+                Some(expected),
+                "{plu}/{barcode}"
+            );
+        }
     }
 
     #[test]

@@ -20,6 +20,8 @@ pub struct SanitizationProfile {
     pub selling_date_term: Option<SellingDateTermRule>,
     #[serde(default)]
     pub nutrition_remap: Vec<NutritionRemapRule>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starsky_barcode_prefix: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -416,6 +418,7 @@ mod tests {
                 normalization: None,
             }],
             selling_date_term: None,
+            starsky_barcode_prefix: false,
             nutrition_remap: Vec::new(),
         }
     }

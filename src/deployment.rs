@@ -23,6 +23,7 @@ const IMAGE_REPOSITORY: &str = match option_env!("TO_DIGI_RS_IMAGE_REPOSITORY") 
 };
 const IMAGE_DIGEST: Option<&str> = option_env!("TO_DIGI_RS_IMAGE_DIGEST");
 
+const UPDATE_SH_TEMPLATE: &str = include_str!("../deploy/to-digi.sh");
 const TO_DIGI_TEMPLATE: &str = include_str!("../deploy/to-digi");
 const IMPORT_SH_TEMPLATE: &str = include_str!("../deploy/import.sh");
 const RUN_SH_TEMPLATE: &str = include_str!("../deploy/run.sh");
@@ -224,6 +225,12 @@ fn deployment_assets() -> Vec<Asset> {
         Asset {
             path: "to-digi",
             contents: render_deployment_template(TO_DIGI_TEMPLATE),
+            mode: 0o755,
+            kind: AssetKind::Generated,
+        },
+        Asset {
+            path: "to-digi.sh",
+            contents: UPDATE_SH_TEMPLATE.to_string(),
             mode: 0o755,
             kind: AssetKind::Generated,
         },

@@ -1,6 +1,7 @@
 profile_version = 1
 profile_name = "starsky"
-description = "Starsky defaults for missing required PLU fields and invalid Best Before terms"
+description = "Starsky defaults, Best Before correction, and PLU barcode prefix repair"
+starsky_barcode_prefix = true
 
 [safety]
 fill_empty_only = true

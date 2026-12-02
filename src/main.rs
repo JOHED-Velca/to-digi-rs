@@ -756,6 +756,29 @@ fn read_source_context(
                 config.digiweb.store_number,
                 Some(&profile),
             )?;
+            if profile.starsky_barcode_prefix {
+                let raw_barcodes = raw_normalization_report
+                    .plus
+                    .iter()
+                    .map(|plu| ((plu.plu_number, plu.department_number), &plu.barcode))
+                    .collect::<std::collections::HashMap<_, _>>();
+                let mut changed = 0;
+                for plu in &normalization_report.plus {
+                    if let Some(Some(old)) = raw_barcodes
+                        .get(&(plu.plu_number, plu.department_number))
+                        .copied()
+                        && let Some(new) = &plu.barcode
+                        && old != new
+                    {
+                        logger.line(format!(
+                            "Starsky barcode change for PLU {}: {old} -> {new}",
+                            plu.plu_number
+                        ))?;
+                        changed += 1;
+                    }
+                }
+                logger.kv("Starsky existing barcode changes", &changed.to_string())?;
+            }
             let validation_report = validate_plus(&normalization_report.plus);
             let valid_plus = valid_plu_candidates(&normalization_report.plus, &validation_report);
             let after_invalid =

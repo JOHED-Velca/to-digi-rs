@@ -2,6 +2,8 @@
 
 ## v0.10.0 (unreleased)
 
+- Added Starsky-specific repair for legacy seven-digit PLU barcodes and logged the changes during dry runs
+- Added a deployment updater that refreshes generated files and cleans old importer images after stable updates
 - Added a guided terminal UI that launches when `to-digi-rs` runs without a subcommand in an interactive terminal
 - The guided UI import now shares the CLI import setup, so it applies the same no-valid-PLU stop, validation warning log, startup config validation, and per-record failure log lines
 - Imports and resumes now end with a `NEEDS MANUAL CHECK IN DIGIWEB` list of PLUs that resume will not resend or re-poll, in `logs.txt`, the console, and the guided UI completion screen

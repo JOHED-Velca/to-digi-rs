@@ -468,6 +468,7 @@ test_package_archive_contains_expected_files_only() {
     tar -tzf "$archive" | sort >"$listing"
 
     assert_contains "$listing" "to-digi-rs-deploy/to-digi"
+    assert_contains "$listing" "to-digi-rs-deploy/to-digi.sh"
     assert_contains "$listing" "to-digi-rs-deploy/import.sh"
     assert_contains "$listing" "to-digi-rs-deploy/run.sh"
     assert_contains "$listing" "to-digi-rs-deploy/compose.yaml"
@@ -518,7 +519,8 @@ test_publish_workflow_supports_prereleases() {
     assert_contains "$workflow" "platforms: linux/amd64"
     assert_contains "$workflow" "to-digi-rs-deploy-\${{ needs.release-metadata.outputs.tag }}.tar.gz"
     assert_not_contains "$workflow" "to-digi-rs-deploy-v0.8.0"
-    assert_not_contains "$workflow" ":latest"
+    assert_contains "$workflow" 'if [[ "$version" != *-* ]]; then'
+    assert_contains "$workflow" 'stable_image=${IMAGE_NAME}:latest'
 
     local version
     for version in 0.10.0 0.10.0-alpha.1 0.10.0-alpha.25 0.10.0-beta.1 0.10.0-rc.1; do
@@ -527,6 +529,42 @@ test_publish_workflow_supports_prereleases() {
     for version in 0.10 0.10.0-alpha 0.10.0-alpha.foo 0.10.0-preview.1 v0.10.0; do
         ! [[ "$version" =~ $version_regex ]] || fail "expected workflow regex to reject $version"
     done
+}
+
+test_updater_cleans_only_old_importer_releases_after_refresh() {
+    local deploy_dir="$TEST_ROOT/deploy-update"
+    local fake="$TEST_ROOT/docker-update"
+    local log="$TEST_ROOT/update.log"
+    copy_deploy "$deploy_dir"
+    cp "$ROOT_DIR/deploy/to-digi.sh" "$deploy_dir/"
+    cat >"$fake" <<'DOCKER'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$UPDATE_LOG"
+repo=ghcr.io/johed-velca/to-digi-rs
+case "$1 $2" in
+    "pull $repo:latest") ;;
+    "image inspect") printf 'sha256:new\n' ;;
+    "run --rm")
+        [[ "${FAIL_INIT:-0}" != 1 ]] || exit 1
+        sed -i 's/:0.9.0"/:0.10.0"/' ./to-digi
+        ;;
+    "image ls")
+        printf '%s\n' "$repo 0.10.0 sha256:new" "$repo v0.10.0 sha256:new" \
+            "$repo 0.9.0 sha256:old" "unrelated/app 0.9.0 sha256:other"
+        ;;
+    "image rm") [[ "$3" == "$repo:0.9.0" ]] ;;
+    *) exit 1 ;;
+esac
+DOCKER
+    chmod +x "$fake"
+    if UPDATE_LOG="$log" DOCKER_BIN="$fake" FAIL_INIT=1 "$deploy_dir/to-digi.sh" update; then
+        fail "update accepted a failed refresh"
+    fi
+    assert_not_contains "$log" "image rm"
+    UPDATE_LOG="$log" DOCKER_BIN="$fake" "$deploy_dir/to-digi.sh" update
+    assert_contains "$log" "image rm ghcr.io/johed-velca/to-digi-rs:0.9.0"
+    assert_not_contains "$log" "image rm ghcr.io/johed-velca/to-digi-rs:0.10.0"
+    assert_not_contains "$log" "image rm unrelated"
 }
 
 test_launcher_does_not_print_secrets() {
@@ -572,6 +610,7 @@ test_launcher_allocates_tty_only_for_interactive_stdout
 test_launcher_allocates_interactive_stdin_independently
 test_package_archive_contains_expected_files_only
 test_publish_workflow_supports_prereleases
+test_updater_cleans_only_old_importer_releases_after_refresh
 test_launcher_does_not_print_secrets
 test_no_argument_tui_uses_tty_and_does_not_require_mdb
 

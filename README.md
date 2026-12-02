@@ -74,7 +74,7 @@ unset GHCR_TOKEN
 Use the release tag supplied for the customer. To test the current guided-UI prerelease:
 
 ```bash
-export IMAGE="ghcr.io/johed-velca/to-digi-rs:0.10.0-alpha.7"
+export IMAGE="ghcr.io/johed-velca/to-digi-rs:0.10.0-alpha.8"
 docker pull "$IMAGE"
 ```
 
@@ -136,25 +136,16 @@ On first launch, use the guided screens to:
 
 ### Update an existing device to the latest release
 
-When the version shown in step 3 changes, pull that exact image and refresh the generated launcher. The refresh preserves `config.toml`, `plu.mdb`, custom files, and previous output; changed generated files are backed up.
+Run the updater from the existing deployment directory while the importer is idle.
 
 ```bash
-export IMAGE="ghcr.io/johed-velca/to-digi-rs:0.10.0-alpha.7"
-docker pull "$IMAGE"
-
-cd "$HOME/digi/to-digi-rs-deploy"
-docker run --rm \
-  --user "$(id -u):$(id -g)" \
-  --mount type=bind,src="$PWD",dst=/work \
-  --workdir /work \
-  "$IMAGE" \
-  init --refresh-generated-files
-
+./to-digi.sh update
 ./to-digi version
-./to-digi
 ```
 
-Check that `./to-digi version` reports the expected release before importing. Repeat these commands whenever the pinned image in step 3 changes; `docker pull` alone does not update an existing launcher's pinned image.
+The updater pulls the latest stable release, uses the image to refresh generated files, and checks that the launcher points to that image. The refresh preserves `config.toml`, the MDB, and previous output, and backs up changed generated files. After a successful stable update, Docker removes old tagged images from the importer repository without forcing removal. Other repositories and the current image are excluded. A rollback may require pulling an older image again.
+
+Use `./to-digi.sh update RELEASE_VERSION` for a supplied prerelease or rollback. A version-pinned update skips image cleanup. For an existing installation without `to-digi.sh`, copy the script from the new deployment bundle into the directory containing `to-digi` and make it executable. The versionless command becomes available when a stable release is published with the `latest` tag.
 
 The generated `to-digi` launcher mounts:
 
@@ -231,6 +222,16 @@ Do not put real secrets directly in shell history.
 3. If no active stores exist, or the store list cannot be read safely, the import stops before submitting a PLU.
 
 The chosen store is applied to the dry-run payload, every PLU in the live operation, and the recovery manifest. Re-run readiness if DIGIweb store configuration changes before importing.
+
+### Starsky barcode correction
+
+The Starsky profile converts legacy seven-digit, zero-padded PLU barcodes such as `0000037` and `0000497` to `0200037` and `0200497`. It preserves already-prefixed seven-digit values and leaves unrelated barcode patterns on their existing mapping. The dry-run log lists changed outgoing barcodes from the MDB. That report cannot identify differences between the MDB and the live catalog.
+
+1. In development, install the release containing the fix and run `./to-digi dry-run --profile starsky` on a representative export. Review the `Starsky barcode change` entries in the archived log and address duplicate-barcode or other validation findings.
+2. On the customer deployment, install the same release and take a DIGIweb backup. For each store, use a current MDB export for that store at `~/digi/plu.mdb`. The importer submits full PLU records, so an older export can overwrite changes made since the export.
+3. Set `TO_DIGI_RS_STORE_NUMBER` to the intended store number for the session. Run `./to-digi dry-run --profile starsky` and `./to-digi verify --profile starsky`. Check the actual resolved store name and number in the verification output. If only one store is visible to the credentials, the importer automatically selects it. Stop if it differs from the intended target.
+4. Run `./to-digi import --profile starsky --plu PLU_NUMBER` with a PLU that the dry-run log identified for that store. Confirm the import completed and scan a label at that store.
+5. If the current export is approved for a full upsert, run `./to-digi import --profile starsky` for that store and review the import manifest for skipped, failed, and unknown records. For isolated corrections, use the single-PLU command for the affected records. Repeat with the other store's export and store number.
 
 ## Architecture
 

@@ -439,6 +439,7 @@ mod tests {
                 invalid_value: 0,
                 empty_value: 0,
             }),
+            starsky_barcode_prefix: false,
             nutrition_remap: Vec::new(),
         }
     }
